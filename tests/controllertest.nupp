@@ -586,4 +586,40 @@ function suite.installsAfterInputAndRefreshesAssignmentsBeforeGameplay(): nil
     assert(observed)
 end
 
+function suite.readsTheMappingBackForAControlsScreen(): nil
+    const player = controller.newManager(input.newInput()):addController(movement())
+    assert.eq(table.concat(player:getActions(), ","), "accelerate,aimX,attack,down,jump,left,right,up")
+    const jump = player:getBindings("jump")
+    assert.eq(table.concat(jump, ","), "key:Space,button:south")
+    jump[1] = "key:KeyQ"
+    assert.eq(player:getBindings("jump")[1], "key:Space")
+    assert.eq(#player:getBindings("missing"), 0)
+end
+
+function suite.reportsActionsOneInputTriggersTogether(): nil
+    const manager = controller.newManager(input.newInput())
+    assert.eq(#manager:addController(movement()):getConflicts(), 0)
+    const player = manager:addController({
+        controls = {
+            confirm = {"key:Enter", "button:south"},
+            jump = {"key:Space", "button:south"},
+            aim = {"axis:leftX"},
+            right = {"axis:leftX+"},
+            left = {"axis:leftX-"},
+            click = {"mouse:left"},
+            shoot = {"mouse:1"},
+        },
+    })
+    const conflicts = player:getConflicts()
+    const lines: {string} = {}
+    for index = 1, #conflicts do
+        const c = conflicts[index]
+        lines[index] = c.first .. "/" .. c.second .. "@" .. c.binding
+    end
+    assert.eq(
+        table.concat(lines, " "),
+        "aim/left@axis:leftX aim/right@axis:leftX click/shoot@mouse:left confirm/jump@button:south"
+    )
+end
+
 return suite
