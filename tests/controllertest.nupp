@@ -586,4 +586,87 @@ function suite.installsAfterInputAndRefreshesAssignmentsBeforeGameplay(): nil
     assert(observed)
 end
 
+function suite.pressesAndReleasesAnActionWhenAnAxisCrossesItsThreshold(): nil
+    const state = input.newInput()
+    const pad = addPad(state, 1)
+    const manager = controller.newManager(state)
+    const player = manager:addController(
+        {
+            controls = {
+                plunger = {"key:ArrowDown", "axis:leftY+@0.5"},
+                steer = {"axis:leftX@0.25"},
+                right = {"axis:leftX+"}
+            },
+        },
+        {gamepad = pad, deadzone = 0.1}
+    )
+
+    local function frame(axis: integer, value: number): nil
+        state:beginFrame()
+        state:handleEvent(platformevents.gamepadAxis(1, axis, value))
+        manager:update(1 / 60)
+    end
+
+    frame(2, 0.3)
+    assert(not player:isDown("plunger"))
+    assert.eq(player:getRaw("plunger"), 0)
+    frame(2, 0.7)
+    assert(player:isPressed("plunger"))
+    assert(player:isDown("plunger"))
+    assert.eq(player:getRaw("plunger"), 0.7)
+    frame(2, 0.8)
+    assert(not player:isPressed("plunger"))
+    frame(2, -0.9)
+    assert(player:isReleased("plunger"))
+    assert(not player:isDown("plunger"))
+    -- a signed axis crosses on either side; one without a threshold stays edgeless
+    frame(1, -0.3)
+    assert(player:isPressed("steer"))
+    assert.eq(player:getRaw("steer"), -0.3)
+    frame(1, 0.4)
+    assert(not player:isPressed("steer"))
+    assert(not player:isPressed("right"))
+    assert.eq(player:getRaw("right"), 0.4)
+end
+
+function suite.latchesThresholdEdgesAndInventsNoneAcrossCapture(): nil
+    const state = input.newInput()
+    const pad = addPad(state, 1)
+    const manager = controller.newManager(state)
+    const player = manager:addController({controls = {plunger = {"axis:leftY+@0.5"}}}, {gamepad = pad})
+    state:handleEvent(platformevents.gamepadAxis(1, 2, 0.9))
+    manager:update(0)
+    state:handleEvent(platformevents.gamepadAxis(1, 2, 0))
+    manager:update(0)
+    assert(not player:isPressed("plunger"))
+    manager:enterFixedPhase()
+    assert(player:isPressed("plunger"))
+    assert(player:isReleased("plunger"))
+    manager:exitFixedPhase()
+    manager:enterFixedPhase()
+    assert(not player:isPressed("plunger"))
+    manager:exitFixedPhase()
+    state:handleEvent(platformevents.gamepadAxis(1, 2, 0.9))
+    manager:update(0)
+    state:pushLayer("menu")
+    manager:update(0)
+    assert(not player:isDown("plunger"))
+    assert(not player:isReleased("plunger"))
+    state:popLayer()
+    manager:update(0)
+    assert(player:isDown("plunger"))
+    assert(not player:isPressed("plunger"))
+end
+
+function suite.validatesAxisThresholds(): nil
+    const manager = controller.newManager(input.newInput())
+    for _, text in ipairs({"axis:leftX@0", "axis:leftX@1.5", "axis:leftX@", "axis:leftX+@x", "axis:leftX@-0.5"}) do
+        assert.raises(function(): nil
+            manager:addController({controls = {jump = {text}}})
+        end)
+    end
+    const player = manager:addController({controls = {plunger = {"axis:leftY+@0.5", "axis:2-@1"}}})
+    assert.eq(assert(player.bindings.controls.plunger)[1], "axis:leftY+@0.5")
+end
+
 return suite

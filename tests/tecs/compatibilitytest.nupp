@@ -483,6 +483,17 @@ function suite.controllerSystemNames(): nil
     containsAll(systemNames(world), {"tecs.AssignControllers"})
 end
 
+function suite.controllerEdgeSystemNames(): nil
+    const world = ecs.newWorld()
+    input.install(world, gamepadbackend.none())
+    controller.install(world)
+    containsAll(systemNames(world), {
+        "tecs.UpdateControllers",
+        "tecs.EnterFixedControllers",
+        "tecs.ExitFixedControllers"
+    })
+end
+
 -------------------------------------------------------------------------------
 -- Snapshot handler keys
 --

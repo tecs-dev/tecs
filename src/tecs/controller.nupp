@@ -12,10 +12,15 @@ Queries read Input's base layer. A blocking menu suppresses every logical
 control, and fixed-step queries use Input's latched digital edges. Press and
 release queries report an edge from any bound key, mouse button or gamepad
 button, even when another binding remains held. Axis bindings are continuous
-and do not produce press or release edges.
+and do not produce press or release edges unless they name their own
+threshold.
 
 Bindings use `key:Space`, `mouse:left`, `button:south`, `axis:leftX`, and
-`axis:leftX+` or `axis:leftX-`. Device names follow `tecs.input`; the mapping
+`axis:leftX+` or `axis:leftX-`. An axis binding with its own threshold, such as
+`axis:leftY+@0.5`, reads zero below that magnitude instead of the controller's
+deadzone and is digital as well: crossing the threshold presses its action and
+falling back releases it. Edges advance in `update`, which an installed manager
+runs once a frame in `Ingress`. Device names follow `tecs.input`; the mapping
 layer does not translate a backend's vocabulary. Legacy hat bindings such as
 `hat:1u` remain valid in mappings. Evaluating one raises an unsupported error
 until Input exposes joystick hats again. A blocked capture layer still reads
@@ -78,6 +83,19 @@ local record Binding
     button: input.GamepadButton | integer
     axis: input.GamepadAxis | integer
     direction: integer
+
+    --- The binding's own magnitude threshold; zero uses the controller's deadzone
+    --- and produces no edges.
+    threshold: number
+end
+
+--- One action's threshold-axis level and edges, in both edge tiers.
+local record AxisEdges
+    down: boolean
+    pressed: boolean
+    released: boolean
+    latchedPressed: boolean
+    latchedReleased: boolean
 end
 
 --- Represents one player's logical input over a manager's shared input state.
@@ -103,6 +121,9 @@ export record Controller
 
     @private manager: ControlManager
     @private actions: {[string]: {Binding}}
+
+    --- Threshold-axis edges by the name of an action that has such a binding.
+    @private axisEdges: {[string]: AxisEdges}
 
     --- Reports a press from any bound digital input in the active edge tier.
     --- @param self the player whose input to read.
@@ -190,6 +211,25 @@ export record ControlManager
     controllers: {Controller}
 
     @private state: input.Input
+    @private fixed: boolean
+
+    --- Advances every player's threshold-axis edges.
+    --- @param self the manager to advance. Installed managers advance after
+    ---     assigning devices in `Ingress`; standalone managers call this once a
+    ---     frame after folding its events.
+    --- @param dt the seconds since the previous update.
+    --- @return nil after every player's edges have advanced.
+    update: function(self: ControlManager, dt: number): nil
+
+    --- Selects latched threshold-axis edges for queries inside one fixed step.
+    --- @param self the manager whose queries to switch.
+    --- @return nil.
+    enterFixedPhase: function(exclusive self: ControlManager): nil
+
+    --- Leaves fixed-step mode and consumes latched threshold-axis edges.
+    --- @param self the manager whose queries to switch.
+    --- @return nil.
+    exitFixedPhase: function(exclusive self: ControlManager): nil
 
     --- Creates and registers one player's copied mapping.
     --- @param self the manager that owns the player.
@@ -260,7 +300,7 @@ local function parseBinding(text: string): Binding
     if source == nil or value == nil then
         error("controller: invalid binding '" .. text .. "'; expected source:value", 3)
     end
-    const binding = Binding(source = "key", key = "", mouse = 1, button = 1, axis = 1, direction = 0)
+    const binding = Binding(source = "key", key = "", mouse = 1, button = 1, axis = 1, direction = 0, threshold = 0)
     if source == "key" then
         binding.key = value
     elseif source == "mouse" then
@@ -288,9 +328,18 @@ local function parseBinding(text: string): Binding
     elseif source == "axis" then
         binding.source = "axis"
         local name = value
-        const suffix = value:sub(-1)
+        const base, amount = value:match("^([^@]*)@(.*)$")
+        if base ~= nil and amount ~= nil then
+            const threshold = amount:match("^%d*%.?%d+$") and tonumber(amount) or nil
+            if threshold == nil or threshold <= 0 or threshold > 1 then
+                error("controller: axis threshold in '" .. text .. "' must be above zero and at most one", 3)
+            end
+            binding.threshold = threshold
+            name = base
+        end
+        const suffix = name:sub(-1)
         if suffix == "+" or suffix == "-" then
-            name = value:sub(1, -2)
+            name = name:sub(1, -2)
             binding.direction = suffix == "+" and 1 or -1
         end
         const code = positiveCode(name)
@@ -363,6 +412,23 @@ function Controller.rebind(exclusive self: Controller, bindings: Bindings): nil
         copiedPairs[name] = names
     end
     self.actions = compiled
+    const edges: {[string]: AxisEdges} = {}
+    for name, action in pairs(compiled) do
+        for index = 1, #action do
+            if action[index].threshold > 0 and edges[name] == nil then
+                edges[
+                    name
+                ] = AxisEdges(
+                    down = false,
+                    pressed = false,
+                    released = false,
+                    latchedPressed = false,
+                    latchedReleased = false
+                )
+            end
+        end
+    end
+    self.axisEdges = edges
     self.bindings = copied
 end
 
@@ -410,12 +476,24 @@ local function digitalEdge(borrows player: Controller, action: string, pressed: 
     return false
 end
 
+local function axisEdge(borrows player: Controller, action: string, pressed: boolean): boolean
+    const edges = player.axisEdges[action]
+    if edges == nil or not player.manager.state:canRead() then
+        return false
+    end
+    if player.manager.fixed then
+        return pressed and edges.latchedPressed or not pressed and edges.latchedReleased
+    end
+
+    return pressed and edges.pressed or not pressed and edges.released
+end
+
 function Controller.isPressed(borrows self: Controller, action: string): boolean
-    return digitalEdge(self, action, true)
+    return digitalEdge(self, action, true) or axisEdge(self, action, true)
 end
 
 function Controller.isReleased(borrows self: Controller, action: string): boolean
-    return digitalEdge(self, action, false)
+    return digitalEdge(self, action, false) or axisEdge(self, action, false)
 end
 
 function Controller.getRaw(borrows self: Controller, action: string): number
@@ -440,7 +518,7 @@ function Controller.getRaw(borrows self: Controller, action: string): number
         elseif binding.source == "button" and pad ~= nil then
             value = pad:buttonDown(binding.button) and 1 or 0
         elseif binding.source == "axis" and pad ~= nil then
-            value = pad:axis(binding.axis, self.deadzone)
+            value = pad:axis(binding.axis, binding.threshold > 0 and binding.threshold or self.deadzone)
             if binding.direction ~= 0 then
                 value = math.max(0, value * binding.direction)
             end
@@ -581,7 +659,8 @@ function ControlManager.addController(self: ControlManager, bindings: Bindings, 
         auto = false,
         onGamepadChanged = nil,
         manager = self,
-        actions = {}
+        actions = {},
+        axisEdges = {}
     )
     player:rebind(bindings)
     self.controllers[#self.controllers + 1] = player
@@ -618,11 +697,65 @@ function ControlManager.refreshDevices(self: ControlManager): nil
     end
 end
 
+-- Whether any threshold binding of an action is past its threshold, read through
+-- the top layer so that capture neither releases nor, afterwards, presses it.
+local function pastThreshold(borrows player: Controller, bindings: {Binding}): boolean
+    const pad = player.gamepad
+    if pad == nil then
+        return false
+    end
+    const layer = player.manager.state:topLayer()
+    for index = 1, #bindings do
+        const binding = bindings[index]
+        if binding.source == "axis" and binding.threshold > 0 then
+            local value = pad:axis(binding.axis, binding.threshold, layer)
+            if binding.direction ~= 0 then
+                value = value * binding.direction
+            else
+                value = math.abs(value)
+            end
+            if value >= binding.threshold then
+                return true
+            end
+        end
+    end
+
+    return false
+end
+
+function ControlManager.update(self: ControlManager, _dt: number): nil
+    for index = 1, #self.controllers do
+        const player = self.controllers[index]
+        for action, edges in pairs(player.axisEdges) do
+            const down = pastThreshold(player, assert(player.actions[action]))
+            edges.pressed = down and not edges.down
+            edges.released = edges.down and not down
+            edges.down = down
+            edges.latchedPressed = edges.latchedPressed or edges.pressed
+            edges.latchedReleased = edges.latchedReleased or edges.released
+        end
+    end
+end
+
+function ControlManager.enterFixedPhase(exclusive self: ControlManager): nil
+    self.fixed = true
+end
+
+function ControlManager.exitFixedPhase(exclusive self: ControlManager): nil
+    self.fixed = false
+    for index = 1, #self.controllers do
+        for _, edges in pairs(self.controllers[index].axisEdges) do
+            edges.latchedPressed = false
+            edges.latchedReleased = false
+        end
+    end
+end
+
 --- Creates a standalone manager over an existing input state.
 --- @param state the input state supplying physical controls and capture layers.
 --- @return a new manager; callers refresh its device assignments themselves.
 export function newManager(state: input.Input): ControlManager
-    return ControlManager(controllers = {}, state = state)
+    return ControlManager(controllers = {}, state = state, fixed = false)
 end
 
 --- Installs a logical controller manager in a world that already owns input.
@@ -645,6 +778,31 @@ export function install(exclusive world: ecs.World): ControlManager
         after = {"tecs.PollGamepads"},
         run = function(_dt: number): nil
             manager:refreshDevices()
+        end,
+    })
+
+    -- Compatibility surface: system names are what the debug server reports
+    -- and what an agent selects on.
+    world:addSystem({
+        name = "tecs.UpdateControllers",
+        phase = ecs.phases.Ingress,
+        after = {"tecs.AssignControllers"},
+        run = function(dt: number): nil
+            manager:update(dt)
+        end,
+    })
+    world:addSystem({
+        name = "tecs.EnterFixedControllers",
+        phase = ecs.phases.FixedFirst,
+        run = function(): nil
+            manager:enterFixedPhase()
+        end,
+    })
+    world:addSystem({
+        name = "tecs.ExitFixedControllers",
+        phase = ecs.phases.FixedLast,
+        run = function(): nil
+            manager:exitFixedPhase()
         end,
     })
 
