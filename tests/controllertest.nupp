@@ -669,4 +669,21 @@ function suite.validatesAxisThresholds(): nil
     assert.eq(assert(player.bindings.controls.plunger)[1], "axis:leftY+@0.5")
 end
 
+function suite.keepsAHeldThresholdAxisHeldAcrossARebind(): nil
+    const state = input.newInput()
+    const pad = addPad(state, 1)
+    const manager = controller.newManager(state)
+    const player = manager:addController({controls = {plunger = {"axis:leftY+@0.5"}}}, {gamepad = pad})
+    state:handleEvent(platformevents.gamepadAxis(1, 2, 0.9))
+    manager:update(0)
+    assert(player:isPressed("plunger"))
+    player:rebind({controls = {plunger = {"key:ArrowDown", "axis:leftY+@0.5"}}})
+    manager:update(0)
+    assert(player:isDown("plunger"))
+    assert(not player:isPressed("plunger"))
+    state:handleEvent(platformevents.gamepadAxis(1, 2, 0))
+    manager:update(0)
+    assert(player:isReleased("plunger"))
+end
+
 return suite

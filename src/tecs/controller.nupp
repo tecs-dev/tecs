@@ -416,10 +416,12 @@ function Controller.rebind(exclusive self: Controller, bindings: Bindings): nil
     for name, action in pairs(compiled) do
         for index = 1, #action do
             if action[index].threshold > 0 and edges[name] == nil then
+                -- A held axis stays held across a rebind, so it is not pressed again.
+                const previous = self.axisEdges ~= nil and self.axisEdges[name] or nil
                 edges[
                     name
                 ] = AxisEdges(
-                    down = false,
+                    down = previous ~= nil and previous.down,
                     pressed = false,
                     released = false,
                     latchedPressed = false,
