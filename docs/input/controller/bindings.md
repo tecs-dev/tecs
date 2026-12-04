@@ -151,3 +151,34 @@ Define more pairs using the same format for movement, aiming or a camera.
 Unknown action names return false or zero; an unknown pair returns two zeroes.
 Malformed bindings and pairs that reference missing actions raise when the
 mapping is created or rebound.
+
+## Axis thresholds and edges
+
+An axis binding may name its own threshold after `@`. Below that magnitude it
+reads zero, instead of the controller's deadzone, and crossing it is digital:
+the action is pressed when the axis reaches the threshold and released when it
+falls back.
+
+```nupp
+const player = manager:addController({
+    controls = {
+        plunger = {"key:ArrowDown", "axis:leftY+@0.5"},
+        throttle = {"axis:rightTrigger+@0.2"},
+        steer = {"axis:leftX@0.25"},
+    },
+}, {auto = true})
+
+if player:isPressed("plunger") then
+    print("pull")
+end
+```
+
+A directional binding crosses on its own side; a signed one crosses on either
+side. Bindings without `@` keep the controller's deadzone and never produce
+edges. The edges come from `update`, so the installed manager produces them
+once a frame, through `tecs.UpdateControllers`, latched for fixed steps like
+key edges. A standalone manager calls `update(dt)` after folding each frame's
+events, and `enterFixedPhase` and `exitFixedPhase` around a fixed step. Levels are read past
+capture layers, so a menu opened while the stick is held neither releases the
+action nor presses it again when it closes. A threshold must be above zero
+and at most one.
