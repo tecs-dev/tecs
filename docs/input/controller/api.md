@@ -14,6 +14,7 @@ resource lookup.
   values, replaces bindings, changes gamepad policy and requests identification
   rumble.
 - [](tecs.controller.Bindings) defines action lists and movement pairs.
+- [](tecs.controller.Conflict) reports two actions one input triggers together.
 - [](tecs.controller.GamepadConfig) configures a selected pad, automatic
   assignment and the axis deadzone.
 

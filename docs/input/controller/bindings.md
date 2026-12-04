@@ -151,3 +151,24 @@ Define more pairs using the same format for movement, aiming or a camera.
 Unknown action names return false or zero; an unknown pair returns two zeroes.
 Malformed bindings and pairs that reference missing actions raise when the
 mapping is created or rebound.
+
+## Reading the mapping back
+
+A controls screen lists what each action is bound to and warns about inputs
+two actions share:
+
+```nupp
+for _, action in ipairs(player:getActions()) do
+    print(action, table.concat(player:getBindings(action), ", "))
+end
+for _, conflict in ipairs(player:getConflicts()) do
+    print(conflict.first .. " and " .. conflict.second .. " share " .. conflict.binding)
+end
+```
+
+`getActions` returns the action names sorted, and `getBindings` a copy of one
+action's list in declaration order. `getConflicts` reports pairs of actions
+that one physical input triggers together: the same key, mouse button or
+gamepad button, or the same axis unless the two bindings read opposite halves.
+Conflicts are reported, never refused; two controllers never conflict, so a
+game that switches mappings for a menu checks each mapping on its own.

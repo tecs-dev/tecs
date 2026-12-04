@@ -69,6 +69,18 @@ export type GamepadConfig = {
     deadzone: number?
 }
 
+--- Two actions of one controller that one physical input triggers together.
+export record Conflict
+    --- Read-only. Names the action that sorts first.
+    first: string
+
+    --- Read-only. Names the other action.
+    second: string
+
+    --- Read-only. Reports the first action's binding that overlaps.
+    binding: string
+end
+
 local type Source = "key" | "mouse" | "button" | "axis" | "hat"
 
 local record Binding
@@ -103,6 +115,26 @@ export record Controller
 
     @private manager: ControlManager
     @private actions: {[string]: {Binding}}
+
+    --- Returns the mapping's action names in sorted order.
+    --- @param self the player whose mapping to read.
+    --- @return a new list the caller owns.
+    getActions: function(borrows self: Controller): {string}
+
+    --- Returns an action's bindings in declaration order.
+    --- @param self the player whose mapping to read.
+    --- @param action the logical action name.
+    --- @return a new list the caller owns, empty for an unknown action.
+    getBindings: function(borrows self: Controller, action: string): {string}
+
+    --- Reports every pair of actions that one physical input triggers together.
+    ---
+    --- Keys, mouse buttons and gamepad buttons overlap when they name the same
+    --- control; axis bindings overlap on the same axis unless they read opposite
+    --- halves. A controls screen shows these; nothing refuses them.
+    --- @param self the player whose mapping to read.
+    --- @return the conflicts by first action, then second, in sorted order.
+    getConflicts: function(borrows self: Controller): {Conflict}
 
     --- Reports a press from any bound digital input in the active edge tier.
     --- @param self the player whose input to read.
@@ -364,6 +396,76 @@ function Controller.rebind(exclusive self: Controller, bindings: Bindings): nil
     end
     self.actions = compiled
     self.bindings = copied
+end
+
+local function sortedActions(borrows player: Controller): {string}
+    const names: {string} = {}
+    for name in pairs(player.actions) do
+        names[#names + 1] = name
+    end
+    table.sort(names)
+
+    return names
+end
+
+function Controller.getActions(borrows self: Controller): {string}
+    return sortedActions(self)
+end
+
+function Controller.getBindings(borrows self: Controller, action: string): {string}
+    const copy: {string} = {}
+    for index, text in ipairs(self.bindings.controls[action] ?? {}) do
+        copy[index] = text
+    end
+
+    return copy
+end
+
+local function overlaps(borrows a: Binding, borrows b: Binding): boolean
+    if a.source ~= b.source then
+        return false
+    elseif a.source == "key" then
+        return a.key == b.key
+    elseif a.source == "mouse" then
+        return a.mouse == b.mouse
+    elseif a.source == "button" then
+        return tostring(a.button) == tostring(b.button)
+    elseif a.source == "axis" then
+        return tostring(a.axis) == tostring(b.axis)
+            and (a.direction == 0 or b.direction == 0 or a.direction == b.direction)
+    end
+
+    return false
+end
+
+function Controller.getConflicts(borrows self: Controller): {Conflict}
+    const names = sortedActions(self)
+    const found: {Conflict} = {}
+    for first = 1, #names do
+        for second = first + 1, #names do
+            const left = assert(self.actions[names[first]])
+            const right = assert(self.actions[names[second]])
+            local clash: integer = 0
+            for i = 1, #left do
+                for j = 1, #right do
+                    if clash == 0 and overlaps(left[i], right[j]) then
+                        clash = i
+                    end
+                end
+            end
+            if clash > 0 then
+                found[
+                    #found + 1
+                ] = Conflict(
+                    first = names[first],
+                    second = names[second],
+                    binding = assert(self.bindings.controls[names[first]])[clash]
+                )
+            end
+        end
+    end
+
+    return found
 end
 
 local function digitalEdge(borrows player: Controller, action: string, pressed: boolean): boolean
