@@ -66,6 +66,17 @@ function suite.readsKeyboardAndMouseBindingsAndUnknownActions(): nil
     assert.eq(vertical, 0)
 end
 
+function suite.exposesTheInputStateItReads(): nil
+    const state = input.newInput()
+    const manager = controller.newManager(state)
+    const player = manager:addController(movement())
+    assert(manager:getInput() == state)
+    assert(player:getInput() == state)
+    const world = ecs.newWorld()
+    const installed = input.install(world, gamepadbackend.none())
+    assert(controller.install(world):getInput() == installed)
+end
+
 function suite.preservesPhysicalEdgesWhenAnotherBindingRemainsHeld(): nil
     const state = input.newInput()
     const player = controller.newManager(state):addController(movement())
