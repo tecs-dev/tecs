@@ -79,7 +79,9 @@ physical binding strings in saved mappings as well as the game's defaults.
 
 `tecs.input.newInput()` opens no hardware. Feed typed events to `handleEvent`,
 bracket frames with `beginFrame`, and bracket simulated fixed steps with
-`enterFixedPhase` and `exitFixedPhase`. A standalone
+`enterFixedPhase` and `exitFixedPhase`. `inFixedPhase` reports whether queries
+currently read the fixed-step tier, so code layered over Input can follow the
+same tier without tracking those calls itself. A standalone
 `tecs.controller.newManager(state)` reads that same state. Call its
 `refreshDevices` after device changes to update automatic assignments.
 

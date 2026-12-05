@@ -119,3 +119,8 @@ existing input state, without opening hardware or registering a world system.
 Call `refreshDevices` after hot-plug changes. An installed manager refreshes
 after `tecs.PollGamepads` in `Ingress` and is available through
 `tecs.controller.of(world)`.
+
+`getInput` on a manager or a controller returns the input state its queries
+read. A library layered over the controller reads capture layers and the
+active edge tier there, through `inFixedPhase`, instead of taking the input
+state as a separate argument.

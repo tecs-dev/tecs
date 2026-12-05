@@ -1,5 +1,6 @@
 local application = require("tecs.application")
 local ecs = require("tecs.ecs")
+local gamepadbackend = require("tecs.platform.gamepadbackend")
 local input = require("tecs.input")
 local platformevents = require("tecs.platform.events")
 
@@ -53,6 +54,40 @@ function suite.latchesEdgesAcrossFramesUntilAFixedStep(): nil
     assert(not state:keyPressed("Space"))
     assert(not state:keyReleased("Space"))
     state:exitFixedPhase()
+end
+
+function suite.reportsTheFixedPhaseBetweenEnterAndExit(): nil
+    local state = input.newInput()
+    assert(not state:inFixedPhase())
+    state:enterFixedPhase()
+    assert(state:inFixedPhase())
+    state:exitFixedPhase()
+    assert(not state:inFixedPhase())
+end
+
+function suite.reportsTheFixedPhaseInsideAWorldsFixedStep(): nil
+    local world = ecs.newWorld({timestep = 0.1})
+    local state = input.install(world, gamepadbackend.none())
+    local fixedSaw: boolean? = nil
+    local updateSaw: boolean? = nil
+    world:addSystem({
+        name = "test.FixedPhaseQuery",
+        phase = ecs.phases.FixedUpdate,
+        run = function(): nil
+            fixedSaw = state:inFixedPhase()
+        end,
+    })
+    world:addSystem({
+        name = "test.FramePhaseQuery",
+        phase = ecs.phases.Update,
+        run = function(): nil
+            updateSaw = state:inFixedPhase()
+        end,
+    })
+    world:update(0.1)
+    assert(fixedSaw == true)
+    assert(updateSaw == false)
+    assert(not state:inFixedPhase())
 end
 
 function suite.accumulatesPointerWheelAndTextForOneFrame(): nil

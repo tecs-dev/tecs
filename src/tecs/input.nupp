@@ -232,6 +232,7 @@ export record Input
     beginFrame: function(exclusive self: Input): nil
     enterFixedPhase: function(exclusive self: Input): nil
     exitFixedPhase: function(exclusive self: Input): nil
+    inFixedPhase: function(borrows self: Input): boolean
     handleEvent: function(self: Input, event: platformevents.Event): nil
     keyDown: function(borrows self: Input, key: string, layer: Layer?): boolean
     keyPressed: function(borrows self: Input, key: string, layer: Layer?): boolean
@@ -575,6 +576,14 @@ function Input.exitFixedPhase(exclusive self: Input): nil
     for index = 1, #self.padList do
         padExitFixed(self.padList[index])
     end
+end
+
+--- Reports which edge tier press and release queries read.
+--- @param self the input state to read
+--- @return true between `enterFixedPhase` and `exitFixedPhase`, where queries
+---     read latched edges, and false where they read frame edges
+function Input.inFixedPhase(borrows self: Input): boolean
+    return self.fixed
 end
 
 --- Returns the key one finger is tracked under.

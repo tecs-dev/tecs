@@ -174,6 +174,12 @@ export record Controller
     --- is disconnected or belongs to another input.
     resetGamepad: function(self: Controller, config: GamepadConfig?): nil
 
+    --- Returns the input state this player's queries read.
+    --- @param self the player to inspect.
+    --- @return the manager's input state, the same object `getInput` on the
+    ---     manager returns.
+    getInput: function(borrows self: Controller): input.Input
+
     --- Plays a brief identification rumble on this player's gamepad.
     --- @param self the player whose gamepad to identify.
     --- @param strength the motor strength from zero to one, defaulting to 0.5.
@@ -211,6 +217,13 @@ export record ControlManager
     --- @param index the one-based player index.
     --- @return the controller, or nil when no player occupies that index.
     get: function(borrows self: ControlManager, index: integer): Controller?
+
+    --- Returns the input state every controller of this manager reads.
+    --- @param self the manager to inspect.
+    --- @return the input state passed to `newManager`, or the world's input
+    ---     for an installed manager. A layer over the controller reads its
+    ---     tiers and capture layers here rather than taking it separately.
+    getInput: function(borrows self: ControlManager): input.Input
 
     --- Clears disconnected assignments and fills automatic players in order.
     --- @param self the manager to refresh. Installed managers refresh after
@@ -603,6 +616,14 @@ end
 
 function ControlManager.get(borrows self: ControlManager, index: integer): Controller?
     return self.controllers[index]
+end
+
+function ControlManager.getInput(borrows self: ControlManager): input.Input
+    return self.state
+end
+
+function Controller.getInput(borrows self: Controller): input.Input
+    return self.manager.state
 end
 
 function ControlManager.refreshDevices(self: ControlManager): nil
