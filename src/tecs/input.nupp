@@ -216,6 +216,13 @@ export record Input
     @private mouseButtonsLatchedReleased: {[integer]: boolean}
     @private modifierMask: integer
     @private fixed: boolean
+
+    --- Counts frame-tier edge clears, so an `Edge` fired before one reads false.
+    @private frameEdges: integer
+
+    --- Counts fixed-tier edge clears, so an `Edge` fired before one reads false.
+    @private fixedEdges: integer
+
     @private layers: {Layer}
     @private enterFixedSystem: ecs.System?
     @private exitFixedSystem: ecs.System?
@@ -251,6 +258,23 @@ export record Input
     refreshDevices: function(self: Input): nil
     pollDevices: function(exclusive self: Input): {platformevents.Event}
     destroy: function(exclusive self: Input): nil
+    newEdge: function(self: Input): Edge
+end
+
+--- One edge that Input tiers but does not fold from platform events.
+---
+--- A layer over Input fires one when something it derives changes without a
+--- physical edge to report it, such as a logical action that a rebind takes
+--- away from a held key. A fired edge reads like a physical one: in the frame
+--- tier until the next `beginFrame`, latched until the end of the next fixed
+--- step, and cleared when the blocking layer changes.
+export record Edge
+    @private input: Input
+    @private frame: integer
+    @private latched: integer
+
+    fire: function(exclusive self: Edge): nil
+    fired: function(borrows self: Edge, layer: Layer?): boolean
 end
 
 --- The code each positional button name resolves to.
@@ -374,6 +398,8 @@ local function padDisconnect(exclusive pad: Gamepad): nil
 end
 
 local function clearEdges(exclusive input: Input): nil
+    input.frameEdges = input.frameEdges + 1
+    input.fixedEdges = input.fixedEdges + 1
     input.keysPressed = {}
     input.keysReleased = {}
     input.keysLatchedPressed = {}
@@ -513,6 +539,8 @@ export function newInput(backend: gamepadbackend.Backend?): Input
         mouseButtonsLatchedReleased = {},
         modifierMask = 0,
         fixed = false,
+        frameEdges = 0,
+        fixedEdges = 0,
         layers = {base},
         enterFixedSystem = nil,
         exitFixedSystem = nil,
@@ -542,6 +570,7 @@ end
 --- Starts a frame by clearing frame-local edges and accumulated deltas.
 --- @param self the input state receiving the next event batch
 function Input.beginFrame(exclusive self: Input): nil
+    self.frameEdges = self.frameEdges + 1
     self.keysPressed = {}
     self.keysReleased = {}
     self.mouseButtonsPressed = {}
@@ -568,6 +597,7 @@ end
 --- @param self the installed input state
 function Input.exitFixedPhase(exclusive self: Input): nil
     self.fixed = false
+    self.fixedEdges = self.fixedEdges + 1
     self.keysLatchedPressed = {}
     self.keysLatchedReleased = {}
     self.mouseButtonsLatchedPressed = {}
@@ -852,6 +882,38 @@ end
 function Input.canRead(borrows self: Input, layer: Layer?): boolean
     local index = layer ~= nil and layer.index or 1
     return index >= readableFrom(self)
+end
+
+--- Creates an edge that reads in this input state's tiers.
+--- @param self the input state whose frames and fixed steps clear the edge
+--- @return a new edge that has not fired
+function Input.newEdge(self: Input): Edge
+    return Edge(input = self, frame = -1, latched = -1)
+end
+
+--- Reports the edge in both tiers until each clears it.
+--- @param self the edge to fire
+--- @return nil once the current frame and the next fixed step read it
+function Edge.fire(exclusive self: Edge): nil
+    self.frame = self.input.frameEdges
+    self.latched = self.input.fixedEdges
+end
+
+--- Returns whether the edge fired in the active edge tier.
+--- @param self the edge to read
+--- @param layer the reading layer, or the base layer when omitted
+--- @return whether the layer may read and the edge fired since the active tier
+---     last cleared
+function Edge.fired(borrows self: Edge, layer: Layer?): boolean
+    const state = self.input
+    if not state:canRead(layer) then
+        return false
+    end
+    if state.fixed then
+        return self.latched == state.fixedEdges
+    end
+
+    return self.frame == state.frameEdges
 end
 
 --- Returns every finger currently on a touch surface.

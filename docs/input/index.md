@@ -45,6 +45,11 @@ since the previous fixed step: a short tap between two steps remains visible,
 and additional catch-up steps do not repeat it. Queries do not consume edges;
 several systems can observe the same press.
 
+A layer over Input that derives its own controls can report an edge Input has
+no event for through `newEdge`. A fired [](tecs.input.Edge) reads in the same
+tiers as a physical edge and clears at the same boundaries. Logical
+controllers use one to release an action that a rebind takes away.
+
 ## Capture layers
 
 A query with no explicit layer reads the base layer. A blocking layer above
