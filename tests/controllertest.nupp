@@ -216,6 +216,103 @@ function suite.copiesMappingsAndRejectsAnInvalidRebindAtomically(): nil
     assert.eq(player:getRaw("left"), 0)
 end
 
+function suite.releasesAnActionOnceWhenARebindRemovesItsHeldKey(): nil
+    const state = input.newInput()
+    const player = controller.newManager(state):addController(movement())
+    key(state, true, "Space")
+    state:beginFrame()
+    assert(not player:isReleased("jump"))
+    player:rebind({controls = {jump = {"button:south"}}})
+    assert(not player:isDown("jump"))
+    assert(player:isReleased("jump"))
+    assert(player:isReleased("jump"))
+    assert(not player:isPressed("jump"))
+    assert(not state:keyReleased("Space"))
+    state:beginFrame()
+    assert(not player:isReleased("jump"))
+    player:rebind({controls = {jump = {"button:south"}}})
+    assert(not player:isReleased("jump"))
+end
+
+function suite.releasesAnActionWhenARebindRemovesItsHeldPadButton(): nil
+    const state = input.newInput()
+    const pad = addPad(state, 1)
+    const player = controller.newManager(state):addController({controls = {jump = {"button:south"}}}, {gamepad = pad})
+    state:handleEvent(platformevents.gamepadButton(true, 1, 1))
+    state:beginFrame()
+    assert(player:isDown("jump"))
+    player:rebind({controls = {jump = {"key:Space"}}})
+    assert(not player:isDown("jump"))
+    assert(player:isReleased("jump"))
+    assert(not pad:buttonReleased("south"))
+    state:beginFrame()
+    assert(not player:isReleased("jump"))
+end
+
+function suite.releasesAHeldActionThatARebindLeavesOut(): nil
+    const state = input.newInput()
+    const player = controller.newManager(state):addController(movement())
+    key(state, true, "Space")
+    state:beginFrame()
+    player:rebind({controls = {attack = {"key:KeyZ"}}})
+    assert(not player:isDown("jump"))
+    assert(player:isReleased("jump"))
+    assert(not player:isReleased("attack"))
+    state:beginFrame()
+    assert(not player:isReleased("jump"))
+end
+
+function suite.latchesARebindReleaseForTheNextFixedStep(): nil
+    const state = input.newInput()
+    const player = controller.newManager(state):addController(movement())
+    key(state, true, "Space")
+    state:beginFrame()
+    player:rebind({controls = {jump = {"key:KeyQ"}}})
+    state:beginFrame()
+    assert(not player:isReleased("jump"))
+    state:enterFixedPhase()
+    assert(player:isReleased("jump"))
+    assert(player:isReleased("jump"))
+    state:exitFixedPhase()
+    state:enterFixedPhase()
+    assert(not player:isReleased("jump"))
+    state:exitFixedPhase()
+end
+
+function suite.doesNotReleaseAnActionARebindLeavesDownOrFindsUp(): nil
+    const state = input.newInput()
+    const player = controller.newManager(state):addController({
+        controls = {jump = {"key:Space", "key:KeyW"}, attack = {"key:KeyZ"}},
+    })
+    key(state, true, "Space")
+    key(state, true, "KeyW")
+    state:beginFrame()
+    player:rebind({controls = {jump = {"key:KeyW"}, attack = {"key:KeyX"}}})
+    assert(player:isDown("jump"))
+    assert(not player:isReleased("jump"))
+    assert(not player:isReleased("attack"))
+    state:enterFixedPhase()
+    assert(not player:isReleased("jump"))
+    assert(not player:isReleased("attack"))
+    state:exitFixedPhase()
+end
+
+function suite.doesNotPressAHeldInputThatARebindBinds(): nil
+    const state = input.newInput()
+    const player = controller.newManager(state):addController(movement())
+    key(state, true, "KeyQ")
+    state:beginFrame()
+    state:enterFixedPhase()
+    state:exitFixedPhase()
+    player:rebind({controls = {jump = {"key:KeyQ"}}})
+    assert(player:isDown("jump"))
+    assert(not player:isPressed("jump"))
+    assert(not player:isReleased("jump"))
+    state:enterFixedPhase()
+    assert(not player:isPressed("jump"))
+    state:exitFixedPhase()
+end
+
 function suite.validatesBindingsAndPairsBeforeRegisteringAPlayer(): nil
     const manager = controller.newManager(input.newInput())
     const invalid = {

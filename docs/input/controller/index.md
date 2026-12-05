@@ -95,6 +95,16 @@ deadzone and change callback. An invalid mapping raises at `rebind` and leaves
 the previous mapping intact. Rebinding reads the current physical state; it
 does not synthesize new presses for held inputs.
 
+An action that is down before `rebind` and is not down with the new mapping
+reports one release, even though no input moved. If `jump` is bound to
+`key:Space` while Space is held, rebinding `jump` to `button:south` alone
+makes `isReleased("jump")` true for the rest of the frame and in the next
+fixed step, like a physical release, so a game waiting for the release sees
+it. Removing the action from the mapping releases it the same way, and so
+does taking away a held axis binding. An action
+that another binding keeps down reports nothing, and Input's own
+`keyReleased("Space")` stays false because Space is still held.
+
 ## Multiple players
 
 Each controller has its own mapping and optional gamepad. Give players

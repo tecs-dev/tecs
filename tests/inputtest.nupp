@@ -55,6 +55,39 @@ function suite.latchesEdgesAcrossFramesUntilAFixedStep(): nil
     state:exitFixedPhase()
 end
 
+function suite.tiersAFiredEdgeLikeAPhysicalOne(): nil
+    local state = input.newInput()
+    local edge = state:newEdge()
+    assert(not edge:fired())
+    state:beginFrame()
+    edge:fire()
+    assert(edge:fired())
+    assert(edge:fired())
+
+    state:beginFrame()
+    assert(not edge:fired())
+    state:beginFrame()
+    state:enterFixedPhase()
+    assert(edge:fired())
+    state:exitFixedPhase()
+    state:enterFixedPhase()
+    assert(not edge:fired())
+    state:exitFixedPhase()
+
+    edge:fire()
+    local menu = state:pushLayer("menu")
+    assert(not edge:fired())
+    assert(not edge:fired(menu))
+    edge:fire()
+    assert(not edge:fired())
+    assert(edge:fired(menu))
+    state:popLayer()
+    assert(not edge:fired())
+    state:enterFixedPhase()
+    assert(not edge:fired())
+    state:exitFixedPhase()
+end
+
 function suite.accumulatesPointerWheelAndTextForOneFrame(): nil
     local state = input.newInput()
     state:beginFrame()

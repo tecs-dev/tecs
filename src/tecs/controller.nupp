@@ -12,7 +12,8 @@ Queries read Input's base layer. A blocking menu suppresses every logical
 control, and fixed-step queries use Input's latched digital edges. Press and
 release queries report an edge from any bound key, mouse button or gamepad
 button, even when another binding remains held. Axis bindings are continuous
-and do not produce press or release edges.
+and do not produce press or release edges. A rebind that takes away what held
+an action down reports one release for it.
 
 Bindings use `key:Space`, `mouse:left`, `button:south`, `axis:leftX`, and
 `axis:leftX+` or `axis:leftX-`. Device names follow `tecs.input`; the mapping
@@ -104,6 +105,10 @@ export record Controller
     @private manager: ControlManager
     @private actions: {[string]: {Binding}}
 
+    --- Per action, the release a rebind reports when it takes away what held
+    --- the action down.
+    @private rebindReleases: {[string]: input.Edge}
+
     --- Reports a press from any bound digital input in the active edge tier.
     --- @param self the player whose input to read.
     --- @param action the logical action name; an unknown name reads false.
@@ -118,10 +123,13 @@ export record Controller
     --- @raises string when evaluation reaches a hat binding that Input cannot read.
     isDown: function(borrows self: Controller, action: string): boolean
 
-    --- Reports a release from any bound digital input in the active edge tier.
+    --- Reports a release from any bound digital input in the active edge tier,
+    --- or from a rebind that left a held action up.
     --- @param self the player whose input to read.
-    --- @param action the logical action name; an unknown name reads false.
-    --- @return whether a bound key, mouse button or gamepad button was released.
+    --- @param action the logical action name; an unknown name reads false
+    ---     unless a rebind just removed it while it was down.
+    --- @return whether a bound key, mouse button or gamepad button was released,
+    ---     or a rebind released the action.
     --- @raises string when evaluation reaches a hat binding that Input cannot read.
     isReleased: function(borrows self: Controller, action: string): boolean
 
@@ -152,9 +160,15 @@ export record Controller
     getPairNormalized: function(borrows self: Controller, name: string): (number, number)
 
     --- Validates, compiles and copies a replacement mapping atomically.
+    ---
+    --- An action that was down before the call and is not down with the new
+    --- mapping reports one release, in the frame tier and latched for the next
+    --- fixed step, like a physical release. That includes an action the new
+    --- mapping leaves out. An input that is already held when it becomes bound
+    --- reports no press.
     --- @param self the player whose mapping to replace.
     --- @param bindings the complete replacement actions and pairs.
-    --- @return nil after the new mapping is installed.
+    --- @return nil after the new mapping is installed and any releases fired.
     --- @raises string when a name, binding source, device control or pair is invalid.
     rebind: function(exclusive self: Controller, bindings: Bindings): nil
 
@@ -332,6 +346,44 @@ local function validateConfig(borrows manager: ControlManager, config: GamepadCo
     end
 end
 
+--- Returns the first nonzero value among an action's bindings.
+---
+--- A hat binding raises at `hatLevel`, or reads zero when it is nil, for a
+--- caller such as `rebind` that must not fail on a binding Input cannot read.
+--- @raises string when evaluation reaches a hat binding and `hatLevel` is set.
+local function rawValue(borrows player: Controller, bindings: {Binding}, hatLevel: integer?): number
+    const state = player.manager.state
+    if not state:canRead() then
+        return 0
+    end
+    const pad = player.gamepad
+    for index = 1, #bindings do
+        const binding = bindings[index]
+        local value: number = 0
+        if binding.source == "hat" then
+            if hatLevel ~= nil then
+                error(unsupportedHat, hatLevel)
+            end
+        elseif binding.source == "key" then
+            value = state:keyDown(binding.key) and 1 or 0
+        elseif binding.source == "mouse" then
+            value = state:mouseDown(binding.mouse) and 1 or 0
+        elseif binding.source == "button" and pad ~= nil then
+            value = pad:buttonDown(binding.button) and 1 or 0
+        elseif binding.source == "axis" and pad ~= nil then
+            value = pad:axis(binding.axis, player.deadzone)
+            if binding.direction ~= 0 then
+                value = math.max(0, value * binding.direction)
+            end
+        end
+        if value ~= 0 then
+            return value
+        end
+    end
+
+    return 0
+end
+
 function Controller.rebind(exclusive self: Controller, bindings: Bindings): nil
     const compiled: {[string]: {Binding}} = {}
     const copied: Bindings = {controls = {}, pairs = {}}
@@ -362,8 +414,26 @@ function Controller.rebind(exclusive self: Controller, bindings: Bindings): nil
         end
         copiedPairs[name] = names
     end
+    const held: {string} = {}
+    for name, action in pairs(self.actions) do
+        if rawValue(self, action, nil) ~= 0 then
+            held[#held + 1] = name
+        end
+    end
     self.actions = compiled
     self.bindings = copied
+    for index = 1, #held do
+        const name = held[index]
+        const action = compiled[name]
+        if action == nil or rawValue(self, action, nil) == 0 then
+            local release = self.rebindReleases[name]
+            if release == nil then
+                release = self.manager.state:newEdge()
+                self.rebindReleases[name] = release
+            end
+            release:fire()
+        end
+    end
 end
 
 local function digitalEdge(borrows player: Controller, action: string, pressed: boolean): boolean
@@ -415,6 +485,11 @@ function Controller.isPressed(borrows self: Controller, action: string): boolean
 end
 
 function Controller.isReleased(borrows self: Controller, action: string): boolean
+    const release = self.rebindReleases[action]
+    if release ~= nil and release:fired() then
+        return true
+    end
+
     return digitalEdge(self, action, false)
 end
 
@@ -423,34 +498,8 @@ function Controller.getRaw(borrows self: Controller, action: string): number
     if bindings == nil then
         return 0
     end
-    const state = self.manager.state
-    if not state:canRead() then
-        return 0
-    end
-    const pad = self.gamepad
-    for index = 1, #bindings do
-        const binding = bindings[index]
-        local value: number = 0
-        if binding.source == "hat" then
-            error(unsupportedHat, 2)
-        elseif binding.source == "key" then
-            value = state:keyDown(binding.key) and 1 or 0
-        elseif binding.source == "mouse" then
-            value = state:mouseDown(binding.mouse) and 1 or 0
-        elseif binding.source == "button" and pad ~= nil then
-            value = pad:buttonDown(binding.button) and 1 or 0
-        elseif binding.source == "axis" and pad ~= nil then
-            value = pad:axis(binding.axis, self.deadzone)
-            if binding.direction ~= 0 then
-                value = math.max(0, value * binding.direction)
-            end
-        end
-        if value ~= 0 then
-            return value
-        end
-    end
 
-    return 0
+    return rawValue(self, bindings, 3)
 end
 
 function Controller.isDown(borrows self: Controller, action: string): boolean
@@ -581,7 +630,8 @@ function ControlManager.addController(self: ControlManager, bindings: Bindings, 
         auto = false,
         onGamepadChanged = nil,
         manager = self,
-        actions = {}
+        actions = {},
+        rebindReleases = {}
     )
     player:rebind(bindings)
     self.controllers[#self.controllers + 1] = player
